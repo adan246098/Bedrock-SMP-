@@ -25,20 +25,41 @@ jobs:
       - name: Check PHP syntax
         run: find src -name '*.php' -print0 | xargs -0 -n1 php -l
 
-      - name: Package plugin
-        run: zip -r BedrockSMP.zip plugin.yml resources src
+      - name: Build PocketMine plugin PHAR
+        run: |
+          php -d phar.readonly=0 -r '
+          $phar = new Phar("BedrockSMP.phar");
+          $phar->startBuffering();
+          $phar->setStub("<?php __HALT_COMPILER();");
+          $phar->addFile("plugin.yml", "plugin.yml");
+          $iterator = new RecursiveIteratorIterator(
+              new RecursiveDirectoryIterator("src", FilesystemIterator::SKIP_DOTS)
+          );
+          foreach ($iterator as $file) {
+              $path = $file->getPathname();
+              $phar->addFile($path, $path);
+          }
+          $resources = new RecursiveIteratorIterator(
+              new RecursiveDirectoryIterator("resources", FilesystemIterator::SKIP_DOTS)
+          );
+          foreach ($resources as $file) {
+              $path = $file->getPathname();
+              $phar->addFile($path, $path);
+          }
+          $phar->stopBuffering();
+          '
 
       - name: Save build
         uses: actions/upload-artifact@v4
         with:
           name: VIRALDO-SMP
-          path: BedrockSMP.zip
+          path: BedrockSMP.phar
 
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" BedrockSMP.zip \
+          gh release create "$GITHUB_REF_NAME" BedrockSMP.phar \
             --title "$GITHUB_REF_NAME" \
             --notes "VIRALDO SMP plugin update"
