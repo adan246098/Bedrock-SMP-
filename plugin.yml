@@ -1,6 +1,11 @@
 name: BedrockSMP
-main: BedrockSMP\Main
-version: 1.0.0
+main: BedrockSMP\\Main
+version: 1.1.0
 api: 5.0.0
 author: VIRALDO SMP Team
 description: VIRALDO SMP Survival Plugin
+
+permissions:
+  viraldosmp.admin:
+    description: Allows managing VIRALDO SMP spawn settings
+    default: op
