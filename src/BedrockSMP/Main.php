@@ -6,6 +6,7 @@ namespace BedrockSMP;
 
 use pocketmine\command\Command;
 use pocketmine\command\CommandSender;
+use pocketmine\item\VanillaItems;
 use pocketmine\player\Player;
 use pocketmine\plugin\PluginBase;
 use pocketmine\world\Position;
@@ -15,15 +16,98 @@ final class Main extends PluginBase{
     /** @var array<string, string> */
     private array $teleportRequests = [];
 
+    /** @var array<string, array<string, mixed>> */
+    private array $rankDefinitions = [
+        "member" => ["display" => "§7Member", "kit" => "member"],
+        "vip" => ["display" => "§aVIP", "kit" => "vip"],
+        "mvp" => ["display" => "§bMVP", "kit" => "mvp"],
+        "legend" => ["display" => "§6Legend", "kit" => "legend"],
+        "admin" => ["display" => "§cAdmin", "kit" => "admin"]
+    ];
+
     protected function onEnable() : void{
         @mkdir($this->getDataFolder());
         $this->saveDefaultConfig();
 
-        foreach(["spawn", "setspawn", "sethome", "home", "tpa", "tpaccept", "tpdeny", "bal", "pay"] as $name){
+        foreach([
+            "spawn", "setspawn", "sethome", "home", "tpa", "tpaccept",
+            "tpdeny", "bal", "pay", "rank", "give", "remove", "op",
+            "unop", "kit"
+        ] as $name){
             $this->getServer()->getCommandMap()->register("viraldosmp", new SMPCommand($this, $name));
         }
 
-        $this->getLogger()->info("VIRALDO SMP core commands enabled.");
+        $this->getLogger()->info("VIRALDO SMP core, ranks and kits enabled.");
+    }
+
+    public function isAdmin(CommandSender $sender) : bool{
+        return $sender->hasPermission("viraldosmp.admin") ||
+            ($sender instanceof Player && $this->getServer()->isOp($sender->getName()));
+    }
+
+    public function giveRank(string $playerName, string $rank) : bool{
+        $rankKey = strtolower($rank);
+        if(!isset($this->rankDefinitions[$rankKey])){
+            return false;
+        }
+        $this->getConfig()->setNested("ranks." . strtolower($playerName), $rankKey);
+        $this->getConfig()->save();
+        $player = $this->getServer()->getPlayerExact($playerName);
+        if($player !== null){
+            $player->sendMessage("§aYour rank is now " . $this->rankDisplay($rankKey) . "§a!");
+        }
+        return true;
+    }
+
+    public function removeRank(string $playerName) : void{
+        $this->getConfig()->removeNested("ranks." . strtolower($playerName));
+        $this->getConfig()->save();
+        $player = $this->getServer()->getPlayerExact($playerName);
+        if($player !== null){
+            $player->sendMessage("§eYour custom rank was removed. You are now §7Member§e.");
+        }
+    }
+
+    public function getRank(string $playerName) : string{
+        $rank = strtolower((string) $this->getConfig()->getNested("ranks." . strtolower($playerName), "member"));
+        return isset($this->rankDefinitions[$rank]) ? $rank : "member";
+    }
+
+    public function rankDisplay(string $rank) : string{
+        return (string) ($this->rankDefinitions[strtolower($rank)]["display"] ?? "§7Member");
+    }
+
+    /** @return string[] */
+    public function getRankNames() : array{
+        return array_keys($this->rankDefinitions);
+    }
+
+    public function giveRankKit(Player $player, string $requestedRank) : void{
+        $rank = strtolower($requestedRank);
+        if(!isset($this->rankDefinitions[$rank])){
+            $player->sendMessage("§cUnknown rank kit. Available: §e" . implode(", ", $this->getRankNames()));
+            return;
+        }
+        if($this->getRank($player->getName()) !== $rank && !$this->isAdmin($player)){
+            $player->sendMessage("§cYou can only claim the kit for your own rank.");
+            return;
+        }
+
+        $items = match($rank){
+            "vip" => [VanillaItems::STONE_SWORD(), VanillaItems::IRON_PICKAXE(), VanillaItems::COOKED_BEEF()->setCount(16)],
+            "mvp" => [VanillaItems::IRON_SWORD(), VanillaItems::IRON_PICKAXE(), VanillaItems::COOKED_BEEF()->setCount(24), VanillaItems::GOLDEN_APPLE()],
+            "legend" => [VanillaItems::DIAMOND_SWORD(), VanillaItems::DIAMOND_PICKAXE(), VanillaItems::COOKED_BEEF()->setCount(32), VanillaItems::GOLDEN_APPLE()->setCount(2)],
+            "admin" => [VanillaItems::DIAMOND_SWORD(), VanillaItems::DIAMOND_PICKAXE(), VanillaItems::GOLDEN_APPLE()->setCount(3), VanillaItems::GOLDEN_CARROT()->setCount(16)],
+            default => [VanillaItems::WOODEN_SWORD(), VanillaItems::STONE_PICKAXE(), VanillaItems::BREAD()->setCount(8)]
+        };
+
+        foreach($items as $item){
+            $leftovers = $player->getInventory()->addItem($item);
+            foreach($leftovers as $leftover){
+                $player->getWorld()->dropItem($player->getPosition(), $leftover);
+            }
+        }
+        $player->sendMessage("§aYou received the §e" . strtoupper($rank) . " §akit!");
     }
 
     public function setSpawn(Player $player) : void{
@@ -149,10 +233,7 @@ final class Main extends PluginBase{
 
 final class SMPCommand extends Command{
 
-    public function __construct(
-        private Main $plugin,
-        string $name
-    ){
+    public function __construct(private Main $plugin, string $name){
         parent::__construct($name, "VIRALDO SMP " . $name . " command");
         $this->setPermission(null);
     }
@@ -160,78 +241,111 @@ final class SMPCommand extends Command{
     public function execute(CommandSender $sender, string $commandLabel, array $args) : void{
         $name = strtolower($this->getName());
 
-        if(!$sender instanceof Player){
-            $sender->sendMessage("This command can only be used in-game.");
+        if(in_array($name, ["setspawn", "give", "remove", "op", "unop"], true) && !$this->plugin->isAdmin($sender)){
+            $sender->sendMessage("§cYou need admin permission to use this command.");
             return;
         }
 
         switch($name){
             case "setspawn":
-                if(!$sender->hasPermission("viraldosmp.admin")){
-                    $sender->sendMessage("§cYou need admin permission to set spawn.");
-                    return;
-                }
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->setSpawn($sender);
                 $sender->sendMessage("§aVIRALDO SMP spawn saved!");
                 return;
 
             case "spawn":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->teleportToSpawn($sender);
                 return;
 
             case "sethome":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->setHome($sender);
                 return;
 
             case "home":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->teleportHome($sender);
                 return;
 
             case "tpa":
-                if(!isset($args[0])){
-                    $sender->sendMessage("§eUsage: /tpa <player>");
-                    return;
-                }
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
+                if(!isset($args[0])){ $sender->sendMessage("§eUsage: /tpa <player>"); return; }
                 $this->plugin->requestTeleport($sender, (string) $args[0]);
                 return;
 
             case "tpaccept":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->acceptTeleport($sender);
                 return;
 
             case "tpdeny":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $this->plugin->denyTeleport($sender);
                 return;
 
             case "bal":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
                 $sender->sendMessage("§6Balance: §e$" . number_format($this->plugin->getBalance($sender->getName())));
                 return;
 
             case "pay":
-                if(count($args) < 2){
-                    $sender->sendMessage("§eUsage: /pay <player> <amount>");
-                    return;
-                }
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
+                if(count($args) < 2){ $sender->sendMessage("§eUsage: /pay <player> <amount>"); return; }
                 $target = $this->plugin->getServer()->getPlayerExact((string) $args[0]);
                 $amountText = (string) $args[1];
-                if($target === null || $target === $sender){
-                    $sender->sendMessage("§cChoose another player who is online.");
-                    return;
-                }
-                if(!ctype_digit($amountText) || (int) $amountText < 1){
-                    $sender->sendMessage("§cEnter a whole number greater than zero.");
-                    return;
-                }
+                if($target === null || $target === $sender){ $sender->sendMessage("§cChoose another player who is online."); return; }
+                if(!ctype_digit($amountText) || (int) $amountText < 1){ $sender->sendMessage("§cEnter a whole number greater than zero."); return; }
                 $amount = (int) $amountText;
                 $senderBalance = $this->plugin->getBalance($sender->getName());
-                if($amount > $senderBalance){
-                    $sender->sendMessage("§cYou do not have enough money.");
-                    return;
-                }
+                if($amount > $senderBalance){ $sender->sendMessage("§cYou do not have enough money."); return; }
                 $this->plugin->setBalance($sender->getName(), $senderBalance - $amount);
                 $this->plugin->setBalance($target->getName(), $this->plugin->getBalance($target->getName()) + $amount);
                 $sender->sendMessage("§aYou paid §e$" . number_format($amount) . " §ato " . $target->getName() . ".");
                 $target->sendMessage("§aYou received §e$" . number_format($amount) . " §afrom " . $sender->getName() . ".");
+                return;
+
+            case "rank":
+                if(!isset($args[0])){
+                    $rank = $sender instanceof Player ? $this->plugin->getRank($sender->getName()) : "member";
+                    $sender->sendMessage("§eRanks: §f" . implode(", ", $this->plugin->getRankNames()));
+                    $sender->sendMessage("§eYour rank: " . $this->plugin->rankDisplay($rank));
+                    return;
+                }
+                $sender->sendMessage("§eUsage: /rank");
+                return;
+
+            case "give":
+                if(count($args) < 2){ $sender->sendMessage("§eUsage: /give <player> <rank>"); return; }
+                if(!$this->plugin->giveRank((string) $args[0], (string) $args[1])){
+                    $sender->sendMessage("§cUnknown rank. Available: §e" . implode(", ", $this->plugin->getRankNames()));
+                    return;
+                }
+                $sender->sendMessage("§aAssigned §e" . strtolower((string) $args[1]) . " §arank to §e" . $args[0] . "§a.");
+                return;
+
+            case "remove":
+                if(!isset($args[0])){ $sender->sendMessage("§eUsage: /remove <player> rank"); return; }
+                $this->plugin->removeRank((string) $args[0]);
+                $sender->sendMessage("§aRemoved custom rank from §e" . $args[0] . "§a.");
+                return;
+
+            case "op":
+                if(!isset($args[0])){ $sender->sendMessage("§eUsage: /op <player>"); return; }
+                $this->plugin->getServer()->getOps()->add((string) $args[0]);
+                $sender->sendMessage("§aOperator access granted to §e" . $args[0] . "§a.");
+                return;
+
+            case "unop":
+                if(!isset($args[0])){ $sender->sendMessage("§eUsage: /unop <player>"); return; }
+                $this->plugin->getServer()->getOps()->remove((string) $args[0]);
+                $sender->sendMessage("§eOperator access removed from §f" . $args[0] . "§e.");
+                return;
+
+            case "kit":
+                if(!$sender instanceof Player){ $sender->sendMessage("Use this command in-game."); return; }
+                if(!isset($args[0])){ $sender->sendMessage("§eUsage: /kit <rank>"); return; }
+                $this->plugin->giveRankKit($sender, (string) $args[0]);
                 return;
         }
     }
