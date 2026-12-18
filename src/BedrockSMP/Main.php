@@ -31,7 +31,7 @@ final class Main extends PluginBase{
 
         foreach([
             "spawn", "setspawn", "sethome", "home", "tpa", "tpaccept",
-            "tpdeny", "bal", "pay", "rank", "give", "remove", "op",
+            "tpdeny", "bal", "pay", "rank", "give", "remove", "rankgive", "rankremove", "op",
             "unop", "kit"
         ] as $name){
             $this->getServer()->getCommandMap()->register("viraldosmp", new SMPCommand($this, $name));
@@ -241,7 +241,7 @@ final class SMPCommand extends Command{
     public function execute(CommandSender $sender, string $commandLabel, array $args) : void{
         $name = strtolower($this->getName());
 
-        if(in_array($name, ["setspawn", "give", "remove", "op", "unop"], true) && !$this->plugin->isAdmin($sender)){
+        if(in_array($name, ["setspawn", "give", "remove", "rankgive", "rankremove", "op", "unop"], true) && !$this->plugin->isAdmin($sender)){
             $sender->sendMessage("§cYou need admin permission to use this command.");
             return;
         }
@@ -316,6 +316,7 @@ final class SMPCommand extends Command{
                 return;
 
             case "give":
+            case "rankgive":
                 if(count($args) < 2){ $sender->sendMessage("§eUsage: /give <player> <rank>"); return; }
                 if(!$this->plugin->giveRank((string) $args[0], (string) $args[1])){
                     $sender->sendMessage("§cUnknown rank. Available: §e" . implode(", ", $this->plugin->getRankNames()));
@@ -325,6 +326,7 @@ final class SMPCommand extends Command{
                 return;
 
             case "remove":
+            case "rankremove":
                 if(!isset($args[0])){ $sender->sendMessage("§eUsage: /remove <player> rank"); return; }
                 $this->plugin->removeRank((string) $args[0]);
                 $sender->sendMessage("§aRemoved custom rank from §e" . $args[0] . "§a.");
