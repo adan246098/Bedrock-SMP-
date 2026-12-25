@@ -1,0 +1,28 @@
+name: JAIDE-SMP
+version: 1.0.0
+main: com.jaide.smp.JaideSMP
+api-version: '1.21'
+author: JAIDE SMP
+description: JAIDE SMP survival features
+commands:
+  jaide: {}
+  spawn: {}
+  setspawn: {}
+  home: {}
+  sethome: {}
+  tpa: {}
+  tpaccept: {}
+  balance:
+    aliases: [bal]
+  pay: {}
+  rank: {}
+  setrank: {}
+  ranks: {}
+  shop: {}
+  ah: {}
+  ahsell: {}
+  ahbuy: {}
+  playtime: {}
+permissions:
+  jaide.admin:
+    default: op
